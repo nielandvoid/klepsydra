@@ -10,6 +10,7 @@ const DEFAULT_CONFIG = {
   shortBreakLabel: "short break",
   longBreakLabel: "long break",
   showNotes: false,
+  discordPresence: false,
 };
 
 function loadConfig() {
@@ -97,7 +98,50 @@ function saveTheme(theme) {
   window.dispatchEvent(new CustomEvent("klepsydra:theme-change", { detail: theme }));
 }
 
+const RIM_KEY = "klepsydra:rimColors";
+
+const ICON_EYEDROPPER =
+  '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 22l1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="M15 6l3.4-3.4a2.1 2.1 0 0 1 3 3L18 9l.4.4a2.1 2.1 0 0 1-3 3l-3.8-3.8a2.1 2.1 0 0 1 3-3l.4.4z"/></svg>';
+
+const RIM_PALETTE = [
+  "#b5665c", "#cd8c84", "#c17a5a", "#d9a46b", "#c9a45c", "#9a9a5e", "#7c9b7e", "#8fae7a",
+  "#5f9a96", "#6f8bb0", "#9a87b5", "#b07a9a", "#ff6b57", "#79d68c", "#e8e8e6", "#8a8a8a",
+];
+
+function hexToHsv(hex) {
+  const [r, g, b] = hexToRgb(hex).split(", ").map((n) => Number(n) / 255);
+  const max = Math.max(r, g, b);
+  const d = max - Math.min(r, g, b);
+  let h = 0;
+  if (d) {
+    if (max === r) h = ((g - b) / d) % 6;
+    else if (max === g) h = (b - r) / d + 2;
+    else h = (r - g) / d + 4;
+    h = (h * 60 + 360) % 360;
+  }
+  return { h, s: max ? d / max : 0, v: max };
+}
+
+function hsvToHex({ h, s, v }) {
+  const f = (n) => {
+    const k = (n + h / 60) % 6;
+    const c = v - v * s * Math.max(0, Math.min(k, 4 - k, 1));
+    return Math.round(c * 255).toString(16).padStart(2, "0");
+  };
+  return `#${f(5)}${f(3)}${f(1)}`;
+}
+
+function loadRimColors() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(RIM_KEY) || "{}");
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 function saveRimColor(field, hex) {
+  localStorage.setItem(RIM_KEY, JSON.stringify({ ...loadRimColors(), [field]: hex }));
   const theme = loadTheme();
   saveTheme({ preset: theme.preset, tokens: { ...theme.tokens, [field]: hex } });
 }
@@ -227,6 +271,7 @@ const CUSTOM_AUDIO_KEY = "klepsydra:customAudio";
 
 const DEFAULT_AUDIO = {
   sessionEndSound: true,
+  sessionEndVol: 100,
   tickSound: false,
   videoSoundOn: false,
   videoVol: 70,
@@ -302,8 +347,12 @@ function playTone(freq, duration, { type = "sine", gain = 0.15, delay = 0 } = {}
 }
 
 function playSessionEndChime() {
-  playTone(660, 0.18, { gain: 0.18 });
-  playTone(880, 0.28, { gain: 0.18, delay: 0.16 });
+  const volume = Math.min(100, Math.max(0, Number(loadAudioSettings().sessionEndVol))) / 100;
+  const gain = 0.8 * volume;
+  [0, 0.7, 1.4].forEach((offset) => {
+    playTone(660, 0.3, { type: "triangle", gain, delay: offset });
+    playTone(880, 0.45, { type: "triangle", gain, delay: offset + 0.25 });
+  });
 }
 
 function playTickSound() {
@@ -1030,8 +1079,20 @@ function mountSettingsPanel() {
         <div class="settings-card">
           <div class="section-label">rim color</div>
           <div class="color-list">
-            <div class="color-row row"><div class="row-label">focus</div><div class="color-val"><input class="color-input" type="color" data-field="focus" /><span class="mono-val" data-field-val="focus"></span></div></div>
-            <div class="color-row row"><div class="row-label">break</div><div class="color-val"><input class="color-input" type="color" data-field="break" /><span class="mono-val" data-field-val="break"></span></div></div>
+            <div class="color-row" data-color-row="focus">
+              <div class="row">
+                <div class="row-label">focus</div>
+                <button type="button" class="color-val color-toggle" data-field="focus" aria-expanded="false"><span class="color-swatch-dot" data-field-dot="focus"></span><span class="mono-val" data-field-val="focus"></span></button>
+              </div>
+              <div class="color-palette" data-field-palette="focus" hidden></div>
+            </div>
+            <div class="color-row" data-color-row="break">
+              <div class="row">
+                <div class="row-label">break</div>
+                <button type="button" class="color-val color-toggle" data-field="break" aria-expanded="false"><span class="color-swatch-dot" data-field-dot="break"></span><span class="mono-val" data-field-val="break"></span></button>
+              </div>
+              <div class="color-palette" data-field-palette="break" hidden></div>
+            </div>
           </div>
         </div>
 
@@ -1101,6 +1162,10 @@ function mountSettingsPanel() {
           <div class="section-label">notification sounds</div>
           <div class="shaded-list">
             <div class="row shaded-row"><div class="row-label">session end sound</div><button class="toggle" type="button" id="session-end-toggle"></button></div>
+            <div class="slider-row shaded-row">
+              <div class="row-label">volume <span class="mono-val" id="session-end-vol-val">100%</span></div>
+              <input class="range-input" type="range" id="session-end-vol" min="0" max="100" value="100" />
+            </div>
             <div class="row shaded-row"><div class="row-label">tick sound</div><button class="toggle" type="button" id="tick-toggle"></button></div>
           </div>
         </div>
@@ -1231,6 +1296,16 @@ function mountSettingsPanel() {
           </div>
           <div class="hint"> </div>
         </div>
+
+        <div class="settings-card is-disabled">
+          <div class="section-label">discord</div>
+          <div class="shaded-list">
+            <div class="row shaded-row">
+              <div class="row-label">rich presence</div>
+              <button class="toggle" type="button" id="discord-presence-toggle" disabled></button>
+            </div>
+          </div>
+        </div>
       </div>
     </aside>
   `;
@@ -1280,12 +1355,18 @@ function mountSettingsPanel() {
     document.querySelectorAll("#button-profile-toggle .profile-btn").forEach((btn) => {
       btn.classList.toggle("is-active", btn.dataset.profile === buttonProfile);
     });
-    document.querySelectorAll(".color-input[data-field]").forEach((input) => {
-      const field = input.dataset.field;
-      const value = theme.tokens[field] || "#000000";
-      input.value = value;
-      const label = document.querySelector(`[data-field-val="${field}"]`);
-      if (label) label.textContent = value.toUpperCase();
+    document.querySelectorAll(".color-toggle[data-field]").forEach((toggle) => {
+      const field = toggle.dataset.field;
+      const value = (theme.tokens[field] || "#000000").toLowerCase();
+      toggle.querySelector(".color-swatch-dot").style.background = value;
+      toggle.querySelector(".mono-val").textContent = value.toUpperCase();
+      const palette = document.querySelector(`[data-field-palette="${field}"]`);
+      palette.querySelectorAll(".palette-swatch").forEach((sw) => {
+        sw.classList.toggle("is-active", sw.dataset.color === value);
+      });
+      const hexInput = palette.querySelector(".palette-hex");
+      if (document.activeElement !== hexInput) hexInput.value = value.toUpperCase();
+      palette.syncPicker?.(value);
     });
 
     const mediaAllowed = buttonProfile === "translucent";
@@ -1316,7 +1397,7 @@ function mountSettingsPanel() {
   document.querySelectorAll("#preset-swatches .preset-row").forEach((btn) => {
     btn.addEventListener("click", () => {
       const preset = btn.dataset.preset;
-      saveTheme({ preset, tokens: { ...PRESETS[preset] } });
+      saveTheme({ preset, tokens: { ...PRESETS[preset], ...loadRimColors() } });
       renderAppearanceTab();
     });
   });
@@ -1328,10 +1409,117 @@ function mountSettingsPanel() {
     });
   });
 
-  document.querySelectorAll(".color-input[data-field]").forEach((input) => {
-    input.addEventListener("input", () => {
-      saveRimColor(input.dataset.field, input.value);
+  document.querySelectorAll(".color-toggle[data-field]").forEach((toggle) => {
+    const field = toggle.dataset.field;
+    const palette = document.querySelector(`[data-field-palette="${field}"]`);
+    palette.innerHTML =
+      `<div class="palette-grid">${RIM_PALETTE.map((c) => `<button type="button" class="palette-swatch" data-color="${c}" style="background:${c}" aria-label="${c}"></button>`).join("")}</div>` +
+      `<div class="sv-area"><div class="sv-thumb"></div></div>` +
+      `<div class="hue-bar"><div class="hue-thumb"></div></div>` +
+      `<div class="palette-hex-row">` +
+      `<input class="text-input palette-hex" type="text" maxlength="7" spellcheck="false" aria-label="hex color" />` +
+      `<button type="button" class="palette-eyedropper" aria-label="pick a color from the screen">${ICON_EYEDROPPER}</button>` +
+      `</div>`;
+
+    const svArea = palette.querySelector(".sv-area");
+    const svThumb = palette.querySelector(".sv-thumb");
+    const hueBar = palette.querySelector(".hue-bar");
+    const hueThumb = palette.querySelector(".hue-thumb");
+    let hsv = { h: 0, s: 0, v: 0 };
+    let draggingPicker = false;
+
+    function drawPicker() {
+      svArea.style.setProperty("--hue", `hsl(${hsv.h}, 100%, 50%)`);
+      svThumb.style.setProperty("--picked", hsvToHex(hsv));
+      svThumb.style.left = `${hsv.s * 100}%`;
+      svThumb.style.top = `${(1 - hsv.v) * 100}%`;
+      hueThumb.style.left = `${(hsv.h / 360) * 100}%`;
+    }
+
+    palette.syncPicker = (hex) => {
+      if (draggingPicker) return;
+      const next = hexToHsv(hex);
+      if (next.s === 0 || next.v === 0) next.h = hsv.h;
+      hsv = next;
+      drawPicker();
+    };
+
+    function commitPicker() {
+      drawPicker();
+      saveRimColor(field, hsvToHex(hsv));
       renderAppearanceTab();
+    }
+
+    function makeDraggable(el, onMove) {
+      el.addEventListener("pointerdown", (e) => {
+        draggingPicker = true;
+        el.setPointerCapture(e.pointerId);
+        onMove(e);
+      });
+      el.addEventListener("pointermove", (e) => {
+        if (draggingPicker && el.hasPointerCapture(e.pointerId)) onMove(e);
+      });
+      ["pointerup", "pointercancel"].forEach((evt) =>
+        el.addEventListener(evt, () => {
+          draggingPicker = false;
+        })
+      );
+    }
+
+    const clamp01 = (n) => Math.min(1, Math.max(0, n));
+
+    makeDraggable(svArea, (e) => {
+      const rect = svArea.getBoundingClientRect();
+      hsv.s = clamp01((e.clientX - rect.left) / rect.width);
+      hsv.v = 1 - clamp01((e.clientY - rect.top) / rect.height);
+      commitPicker();
+    });
+
+    makeDraggable(hueBar, (e) => {
+      const rect = hueBar.getBoundingClientRect();
+      hsv.h = clamp01((e.clientX - rect.left) / rect.width) * 359.9;
+      commitPicker();
+    });
+
+    const eyedropperBtn = palette.querySelector(".palette-eyedropper");
+    if (!("EyeDropper" in window)) {
+      eyedropperBtn.disabled = true;
+      eyedropperBtn.title = "your browser doesn't support picking from the screen (chrome and edge do)";
+    } else {
+      eyedropperBtn.title = "pick a color from the screen";
+      eyedropperBtn.addEventListener("click", async () => {
+        try {
+          const { sRGBHex } = await new window.EyeDropper().open();
+          saveRimColor(field, sRGBHex.toLowerCase());
+          renderAppearanceTab();
+        } catch {
+        }
+      });
+    }
+
+    toggle.addEventListener("click", () => {
+      const opening = palette.hidden;
+      document.querySelectorAll(".color-palette").forEach((p) => (p.hidden = true));
+      document.querySelectorAll(".color-toggle").forEach((t) => t.setAttribute("aria-expanded", "false"));
+      palette.hidden = !opening;
+      toggle.setAttribute("aria-expanded", String(opening));
+    });
+
+    palette.querySelectorAll(".palette-swatch").forEach((sw) => {
+      sw.addEventListener("click", () => {
+        saveRimColor(field, sw.dataset.color);
+        renderAppearanceTab();
+      });
+    });
+
+    const hexInput = palette.querySelector(".palette-hex");
+    hexInput.addEventListener("input", () => {
+      let v = hexInput.value.trim();
+      if (!v.startsWith("#")) v = `#${v}`;
+      if (/^#[0-9a-f]{6}$/i.test(v)) {
+        saveRimColor(field, v.toLowerCase());
+        renderAppearanceTab();
+      }
     });
   });
 
@@ -1435,6 +1623,9 @@ function mountSettingsPanel() {
     const audio = loadAudioSettings();
 
     document.getElementById("session-end-toggle").classList.toggle("is-on", audio.sessionEndSound);
+    const sessionEndVolInput = document.getElementById("session-end-vol");
+    sessionEndVolInput.value = audio.sessionEndVol;
+    document.getElementById("session-end-vol-val").textContent = `${audio.sessionEndVol}%`;
     document.getElementById("tick-toggle").classList.toggle("is-on", audio.tickSound);
 
     const hasBgVideo = Boolean(parseYouTubeUrl(loadBgSettings().videoUrl));
@@ -1460,7 +1651,7 @@ function mountSettingsPanel() {
     const dur = window.klepsydraCustomAudio?.getDuration() || 0;
     const durLabel = dur ? formatDuration(dur) : "";
     document.getElementById("custom-track-meta").textContent = customSrc
-      ? [audio.customOn ? "looping" : "paused", durLabel].filter(Boolean).join(" · ")
+      ? [audio.customOn ? "looping" : "paused", durLabel].filter(Boolean).join(" / ")
       : "";
     document.getElementById("custom-audio-clear").hidden = !customSrc;
     document.getElementById("custom-import-label").textContent = customSrc ? "change" : "+ import audio";
@@ -1490,6 +1681,16 @@ function mountSettingsPanel() {
     saveAudioSettings(audio);
     if (audio.sessionEndSound) window.klepsydraAudioCues?.playSessionEndChime();
     renderAudioTab();
+  });
+
+  document.getElementById("session-end-vol").addEventListener("input", (e) => {
+    const audio = { ...loadAudioSettings(), sessionEndVol: Number(e.target.value) };
+    saveAudioSettings(audio);
+    renderAudioTab();
+  });
+
+  document.getElementById("session-end-vol").addEventListener("change", () => {
+    if (loadAudioSettings().sessionEndSound) window.klepsydraAudioCues?.playSessionEndChime();
   });
 
   document.getElementById("tick-toggle").addEventListener("click", () => {
@@ -1603,6 +1804,7 @@ function mountSettingsPanel() {
     });
     const autoBtn = document.getElementById("auto-start-toggle");
     autoBtn.classList.toggle("is-on", config.autoStartNext);
+    document.getElementById("discord-presence-toggle").classList.toggle("is-on", config.discordPresence);
 
     document.querySelectorAll(".label-input[data-label-field]").forEach((input) => {
       if (document.activeElement === input) return;
@@ -1641,6 +1843,13 @@ function mountSettingsPanel() {
       saveConfig(config);
       renderTimerTab();
     });
+  });
+
+  document.getElementById("discord-presence-toggle").addEventListener("click", () => {
+    const config = loadConfig();
+    config.discordPresence = !config.discordPresence;
+    saveConfig(config);
+    renderTimerTab();
   });
 
   document.getElementById("auto-start-toggle").addEventListener("click", () => {

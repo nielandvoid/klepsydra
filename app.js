@@ -42,6 +42,8 @@
   let focusCount = 0;
   let secondsLeft = minutesFor(modeId) * 60;
   let running = false;
+  let activeId = null;
+  let activeLastSec = null;
   let endTime = null;
   let rafId = null;
   let idleTimer = null;
@@ -77,6 +79,7 @@
       btn.type = "button";
       btn.className = "tab-btn";
       btn.dataset.mode = m.id;
+      btn.dataset.tone = m.tone;
       btn.textContent = m.tabLabel;
       btn.addEventListener("click", () => switchMode(m.id));
 
@@ -90,39 +93,58 @@
     });
   }
 
+  function viewIsActive() {
+    return running && activeId === modeId;
+  }
+
+  function activeRemainingSec() {
+    return Math.max(0, Math.ceil((endTime - Date.now()) / 1000));
+  }
+
   function switchMode(next) {
     if (next === modeId) return;
 
-    if (running && endTime) {
-      secondsLeft = Math.max(0, Math.ceil((endTime - Date.now()) / 1000));
-    }
-    pausedSeconds[modeId] = secondsLeft;
-    running = false;
-    endTime = null;
-    if (rafId) cancelAnimationFrame(rafId);
+    if (!viewIsActive()) pausedSeconds[modeId] = secondsLeft;
 
     modeId = next;
-    secondsLeft = pausedSeconds[modeId] !== undefined ? pausedSeconds[modeId] : minutesFor(modeId) * 60;
+    if (viewIsActive()) {
+      secondsLeft = activeRemainingSec();
+    } else {
+      secondsLeft = pausedSeconds[modeId] !== undefined ? pausedSeconds[modeId] : minutesFor(modeId) * 60;
+    }
     renderStatic();
   }
 
-  function reset() {
+  function stopActive() {
     running = false;
+    activeId = null;
     endTime = null;
     if (rafId) cancelAnimationFrame(rafId);
+  }
+
+  function reset() {
+    if (viewIsActive()) stopActive();
     secondsLeft = minutesFor(modeId) * 60;
     delete pausedSeconds[modeId];
     renderStatic({ animateRing: true });
   }
 
   function toggleRunning() {
-    running = !running;
-    if (running) {
+    if (viewIsActive()) {
+      secondsLeft = activeRemainingSec();
+      stopActive();
+    } else {
+      if (running) {
+        pausedSeconds[activeId] = activeRemainingSec();
+        stopActive();
+      }
       window.klepsydraAudioCues?.primeAudioContext();
+      delete pausedSeconds[modeId];
+      running = true;
+      activeId = modeId;
+      activeLastSec = secondsLeft;
       endTime = Date.now() + secondsLeft * 1000;
       rafId = requestAnimationFrame(tick);
-    } else if (rafId) {
-      cancelAnimationFrame(rafId);
     }
     renderStatic();
   }
@@ -131,6 +153,26 @@
     ringEl.style.transition = animate ? "stroke-dashoffset 0.4s ease, stroke 0.2s ease" : "stroke 0.2s ease";
     ringEl.style.strokeDashoffset = String(RING_CIRCUMFERENCE * fraction);
   }
+
+  const baseTitle = document.title;
+
+  function updateTitle() {
+    if (!running || !endTime) {
+      document.title = baseTitle;
+      return;
+    }
+    const sec = Math.max(0, Math.ceil((endTime - Date.now()) / 1000));
+    document.title = `${formatTime(sec)} / ${modeOf(activeId).tabLabel}`;
+  }
+
+  function heartbeat() {
+    if (running && endTime && Date.now() >= endTime) {
+      handleSessionComplete();
+    }
+    updateTitle();
+  }
+
+  setInterval(heartbeat, 1000);
 
   function updateDigits(sec) {
     const str = formatTime(sec);
@@ -144,13 +186,17 @@
     const remainingMs = endTime - Date.now();
     const nextInt = Math.ceil(remainingMs / 1000);
 
-    const fraction = 1 - remainingMs / 1000 / totalSeconds();
-    setRingFraction(fraction);
+    if (activeId === modeId) {
+      setRingFraction(1 - remainingMs / 1000 / totalSeconds());
+    }
 
-    if (nextInt !== secondsLeft && nextInt >= 0) {
-      secondsLeft = nextInt;
-      updateDigits(secondsLeft);
-      if (loadAudioSettings().tickSound && secondsLeft > 0) {
+    if (nextInt !== activeLastSec && nextInt >= 0) {
+      activeLastSec = nextInt;
+      if (activeId === modeId) {
+        secondsLeft = nextInt;
+        updateDigits(secondsLeft);
+      }
+      if (loadAudioSettings().tickSound && nextInt > 0) {
         window.klepsydraAudioCues?.playTickSound();
       }
     }
@@ -158,16 +204,18 @@
     if (remainingMs > 0) {
       rafId = requestAnimationFrame(tick);
     } else {
-      running = false;
       handleSessionComplete();
     }
   }
 
   function handleSessionComplete() {
+    const completedId = activeId;
+    stopActive();
     if (loadAudioSettings().sessionEndSound) {
       window.klepsydraAudioCues?.playSessionEndChime();
     }
-    if (modeId === "focus") {
+    delete pausedSeconds[completedId];
+    if (completedId === "focus") {
       focusCount += 1;
       modeId = focusCount % config.sessionsBeforeLongBreak === 0 ? "long" : "short";
     } else {
@@ -198,12 +246,15 @@
       const btn = unit.querySelector(".tab-btn");
       const light = unit.querySelector(".tab-light");
       const isActive = btn.dataset.mode === modeId;
+      const isBackground = running && btn.dataset.mode === activeId && !isActive;
       btn.classList.toggle("is-active", isActive);
+      btn.classList.toggle("is-running", isBackground);
       light.classList.toggle("is-lit", isActive);
+      light.classList.toggle("is-running", isBackground);
     });
 
     ringEl.style.stroke = `rgb(${rgb[mode.tone]})`;
-    if (!running) {
+    if (!viewIsActive()) {
       const fraction = 1 - secondsLeft / totalSeconds();
       setRingFraction(fraction, animateRing);
     }
@@ -228,14 +279,49 @@
 
     const isFresh = secondsLeft === totalSeconds();
     if (loadButtonProfile() === "retro") {
-      startBtn.innerHTML = running ? ICON_PAUSE_BIG : ICON_PLAY_BIG;
+      startBtn.innerHTML = viewIsActive() ? ICON_PAUSE_BIG : ICON_PLAY_BIG;
       resetBtn.textContent = "";
     } else {
-      startBtn.textContent = running ? "pause" : (isFresh ? "start" : "resume");
+      startBtn.textContent = viewIsActive() ? "pause" : (isFresh ? "start" : "resume");
       resetBtn.textContent = "reset";
     }
-    startBtn.setAttribute("aria-label", running ? "pause" : (isFresh ? "start" : "resume"));
+    startBtn.setAttribute("aria-label", viewIsActive() ? "pause" : (isFresh ? "start" : "resume"));
+    updateTitle();
+    syncPresence();
   }
+
+  const COMPANION_URL = "http://127.0.0.1:47615/presence";
+  let lastPresenceKey = null;
+
+  function sendToCompanion(payload) {
+    fetch(COMPANION_URL, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+    }).catch(() => {});
+  }
+
+  function syncPresence(force = false) {
+    if (!config.discordPresence) return;
+    const shownId = running ? activeId : modeId;
+    const payload = {
+      mode: shownId,
+      running,
+      started: running || secondsLeft < totalSeconds(),
+      endTime: running ? endTime : 0,
+      session: (focusCount % config.sessionsBeforeLongBreak) + 1,
+      done: focusCount ? ((focusCount - 1) % config.sessionsBeforeLongBreak) + 1 : 0,
+      remaining: running ? 0 : secondsLeft,
+      minutes: minutesFor(shownId),
+      sessionsBeforeLongBreak: config.sessionsBeforeLongBreak,
+    };
+    const key = JSON.stringify(payload);
+    if (!force && key === lastPresenceKey) return;
+    lastPresenceKey = key;
+    sendToCompanion(payload);
+  }
+
+  setInterval(() => syncPresence(true), 15000);
 
   buildTabs();
   renderStatic();
@@ -254,6 +340,13 @@
 
   const CHANGELOG = `
     <div style="color: var(--fg);">// changelog</div>
+    <br>
+    <div style="color: var(--fg);">2026/12/25</div>
+    <div>&gt; switching tabs doesn't restart your progress unless you start a timer there</div>
+    <div>&gt; tab-title now shows the timer status</div>
+    <div>&gt; session-end sound volume is now adjustable</div>
+    <div>&gt; focus / break rim colors are now customizable</div>
+    <div>&gt; paper's unfilled-rim color-fix</div>
     <br>
     <div style="color: var(--fg);">2026/11/05</div>
     <div>&gt; <a href="https://prothesmia.xyz" target="_blank" rel="noopener noreferrer">prothesmia.xyz</a> now hosts the discord bot's site. pomodoro's here at klepsydra.xyz</div>
@@ -274,7 +367,7 @@
   `;
 
   const CHANGELOG_KEY = "klepsydra:changelog-seen";
-  const LATEST_ENTRY = "2026/11/05";
+  const LATEST_ENTRY = "2026/12/25-2";
   const markChangelogSeen = () => localStorage.setItem(CHANGELOG_KEY, LATEST_ENTRY);
   const openChangelog = () => showOverlay(CHANGELOG, markChangelogSeen);
 
@@ -302,17 +395,27 @@
 
   window.addEventListener("klepsydra:config-change", (e) => {
     const prevMinutesById = { focus: minutesFor("focus"), short: minutesFor("short"), long: minutesFor("long") };
+    const presenceWasOn = config.discordPresence;
     config = e.detail;
+    if (presenceWasOn && !config.discordPresence) {
+      lastPresenceKey = null;
+      sendToCompanion({ clear: true });
+    }
     MODES = buildModes(config);
 
+    const deltaSeconds = (id) => (minutesFor(id) - prevMinutesById[id]) * 60;
+
     Object.keys(pausedSeconds).forEach((id) => {
-      if (pausedSeconds[id] === prevMinutesById[id] * 60 && minutesFor(id) !== prevMinutesById[id]) {
-        pausedSeconds[id] = minutesFor(id) * 60;
-      }
+      pausedSeconds[id] = Math.max(0, pausedSeconds[id] + deltaSeconds(id));
     });
 
-    if (!running && secondsLeft === prevMinutesById[modeId] * 60 && minutesFor(modeId) !== prevMinutesById[modeId]) {
-      secondsLeft = minutesFor(modeId) * 60;
+    if (running && endTime) {
+      endTime += deltaSeconds(activeId) * 1000;
+    }
+    if (viewIsActive()) {
+      secondsLeft = activeRemainingSec();
+    } else {
+      secondsLeft = Math.max(0, secondsLeft + deltaSeconds(modeId));
     }
     renderStatic();
   });
