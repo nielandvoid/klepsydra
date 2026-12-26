@@ -83,6 +83,11 @@ function loadTheme() {
 
 function applyTheme(tokens, preset) {
   const root = document.documentElement.style;
+  const paper = preset === "paper";
+  const favicon = document.getElementById("favicon");
+  const favicon32 = document.getElementById("favicon-32");
+  if (favicon) favicon.href = paper ? "favicon-paper.svg" : "favicon.svg";
+  if (favicon32) favicon32.href = paper ? "assets/32x32-paper.svg" : "assets/32x32.svg";
   Object.entries(TOKEN_CSS_VAR).forEach(([key, cssVar]) => {
     if (tokens[key]) root.setProperty(cssVar, tokens[key]);
   });

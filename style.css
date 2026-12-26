@@ -1808,12 +1808,12 @@ body.btn-profile-retro .digits::before {
 .onload-modal a {
   color: var(--fg);
   text-decoration: underline;
-  text-decoration-color: var(--border);
+  text-decoration-color: #b3b3b3;
   text-underline-offset: 4px;
 }
 
 .onload-modal a:hover {
-  text-decoration-color: var(--fg);
+  text-decoration-color: #cfcfcf;
 }
 
 .onload-modal code {
