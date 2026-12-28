@@ -19,3 +19,7 @@ then open localhost:9999. the page is index.html; the timer logic and page code 
 two things: active timer progress isn't saved across reloads (settings, theme, notes and audio choices are); uploaded images and audio are stored as data URLs, so a very large file can hit the browser's localStorage quota.
 
 PRs welcome.
+
+## license
+
+[MIT](LICENSE)
