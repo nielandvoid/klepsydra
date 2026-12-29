@@ -221,8 +221,10 @@
     } else {
       modeId = "focus";
     }
+    // A manual switch can leave a partially completed session to return to.
+    // Restore it before auto-start uses the remaining time for its deadline.
+    secondsLeft = pausedSeconds[modeId] || minutesFor(modeId) * 60;
     delete pausedSeconds[modeId];
-    secondsLeft = minutesFor(modeId) * 60;
     renderStatic();
 
     if (config.autoStartNext) {
