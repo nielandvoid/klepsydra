@@ -221,8 +221,8 @@
     } else {
       modeId = "focus";
     }
+    secondsLeft = pausedSeconds[modeId] || minutesFor(modeId) * 60;
     delete pausedSeconds[modeId];
-    secondsLeft = minutesFor(modeId) * 60;
     renderStatic();
 
     if (config.autoStartNext) {
